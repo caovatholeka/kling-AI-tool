@@ -1,0 +1,44 @@
+# ===== Python Virtual Environment =====
+venv/
+.venv/
+env/
+ENV/
+
+# ===== Python cache =====
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# ===== Media files =====
+# Video
+*.mp4
+*.avi
+*.mov
+*.mkv
+*.wmv
+
+# Images
+*.jpg
+*.jpeg
+*.png
+*.gif
+*.bmp
+*.webp
+
+# ===== Logs =====
+*.log
+
+# ===== OS files =====
+.DS_Store
+Thumbs.db
+
+# ===== IDE / Editor =====
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# ===== Environment variables =====
+.env
+.env.*

@@ -33,7 +33,6 @@ def generate_image_to_video(image_path, prompt_text):
             
             accept_downloads=True
         )
-        
         page = browser.pages[0]
         
         # Script xóa dấu vết

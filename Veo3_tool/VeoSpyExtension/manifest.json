@@ -1,0 +1,25 @@
+{
+  "manifest_version": 3,
+  "name": "VEO SPY AGENT",
+  "version": "1.0",
+  "description": "Điệp viên nằm vùng kết nối với Python Server",
+  "permissions": ["activeTab", "scripting"],
+  "host_permissions": ["http://localhost:5000/*", "https://labs.google/*"],
+  "content_scripts": [
+    {
+      "matches": [
+        "https://labs.google/*",
+        "https://labs.google/fx/*",
+        "https://labs.google/fx/tools/*"
+      ],
+      "js": ["socket.io.min.js", "content.js"],
+      "run_at": "document_end"
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": ["socket.io.min.js"],
+      "matches": ["<all_urls>"]
+    }
+  ]
+}

@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="vi">
+  <head>
+    <meta charset="UTF-8" />
+    <title>VEO SPY COMMANDER (MULTI-IMG)</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.0.1/socket.io.js"></script>
+    <style>
+      body {
+        background: #121212;
+        color: #e0e0e0;
+        font-family: "Segoe UI", sans-serif;
+        padding: 20px;
+        max-width: 800px;
+        margin: 0 auto;
+      }
+      h1 {
+        color: #00ff88;
+        text-align: center;
+      }
+      .box {
+        background: #1e1e1e;
+        padding: 20px;
+        border-radius: 8px;
+        margin-bottom: 20px;
+        border: 1px solid #333;
+      }
+
+      input[type="text"],
+      textarea {
+        width: 100%;
+        background: #2d2d2d;
+        border: 1px solid #444;
+        color: #fff;
+        padding: 10px;
+        margin-top: 5px;
+        box-sizing: border-box;
+        border-radius: 4px;
+      }
+
+      /* Nút bấm */
+      .btn-start {
+        width: 100%;
+        background: linear-gradient(45deg, #006600, #00ff00);
+        border: none;
+        padding: 15px;
+        color: #000;
+        font-weight: bold;
+        font-size: 16px;
+        cursor: pointer;
+        border-radius: 4px;
+        margin-top: 15px;
+      }
+      .btn-start:hover {
+        opacity: 0.9;
+      }
+
+      /* Khu vực Preview Ảnh */
+      .image-upload-container {
+        border: 2px dashed #444;
+        padding: 20px;
+        text-align: center;
+        margin-top: 10px;
+        cursor: pointer;
+      }
+      .image-upload-container:hover {
+        border-color: #00ff88;
+      }
+
+      .preview-grid {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+        margin-top: 10px;
+      }
+      .preview-item {
+        position: relative;
+        width: 100px;
+        height: 100px;
+        border-radius: 4px;
+        overflow: hidden;
+        border: 1px solid #555;
+      }
+      .preview-item img {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+      }
+      .preview-count {
+        font-size: 12px;
+        color: #aaa;
+        margin-top: 5px;
+      }
+
+      /* Logs */
+      #logs {
+        height: 250px;
+        overflow-y: auto;
+        background: #000;
+        padding: 10px;
+        border-radius: 4px;
+        font-family: monospace;
+        font-size: 13px;
+      }
+      .status {
+        text-align: center;
+        margin-bottom: 10px;
+        font-weight: bold;
+      }
+      .connected {
+        color: #00ff88;
+      }
+      .disconnected {
+        color: #ff4444;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>🛰️ BỘ CHỈ HUY VEO (ULTRA)</h1>
+
+    <div class="status disconnected" id="connectionStatus">
+      OFFLINE: Đang chờ Chrome Extension...
+    </div>
+
+    <div class="box">
+      <label>🎬 Kịch bản (Prompt):</label>
+      <textarea
+        id="promptInput"
+        rows="3"
+        placeholder="Nhập mô tả video..."
+      ></textarea>
+
+      <label style="margin-top: 15px; display: block"
+        >📂 Upload Ảnh (Chọn nhiều ảnh):</label
+      >
+      <div
+        class="image-upload-container"
+        onclick="document.getElementById('imageInput').click()"
+      >
+        <span id="uploadText">Click để chọn hoặc Kéo thả ảnh vào đây</span>
+        <input
+          type="file"
+          id="imageInput"
+          accept="image/*"
+          multiple
+          style="display: none"
+        />
+      </div>
+
+      <div class="preview-count" id="previewCount">Đã chọn: 0 ảnh</div>
+      <div class="preview-grid" id="previewGrid"></div>
+
+      <button class="btn-start" onclick="sendCommand()">
+        🚀 GỬI LỆNH SẢN XUẤT
+      </button>
+    </div>
+
+    <div class="box">
+      <h3>📟 NHẬT KÝ (LOGS)</h3>
+      <div id="logs"></div>
+    </div>
+
+    <script>
+      const socket = io();
+      const logsDiv = document.getElementById("logs");
+      const statusDiv = document.getElementById("connectionStatus");
+      const imageInput = document.getElementById("imageInput");
+      const previewGrid = document.getElementById("previewGrid");
+
+      let selectedImagesBase64 = []; // Mảng chứa dữ liệu ảnh để gửi đi
+
+      // 1. XỬ LÝ PREVIEW ẢNH
+      imageInput.addEventListener("change", function (e) {
+        handleFiles(this.files);
+      });
+
+      // Hỗ trợ kéo thả
+      const dropZone = document.querySelector(".image-upload-container");
+      dropZone.addEventListener("dragover", (e) => {
+        e.preventDefault();
+        dropZone.style.borderColor = "#00ff88";
+      });
+      dropZone.addEventListener("dragleave", (e) => {
+        e.preventDefault();
+        dropZone.style.borderColor = "#444";
+      });
+      dropZone.addEventListener("drop", (e) => {
+        e.preventDefault();
+        dropZone.style.borderColor = "#444";
+        handleFiles(e.dataTransfer.files);
+      });
+
+      function handleFiles(files) {
+        selectedImagesBase64 = []; // Reset list
+        previewGrid.innerHTML = "";
+        document.getElementById(
+          "previewCount"
+        ).innerText = `Đã chọn: ${files.length} ảnh`;
+        document.getElementById(
+          "uploadText"
+        ).innerText = `Đã nhận ${files.length} file. Click để chọn lại.`;
+
+        Array.from(files).forEach((file) => {
+          if (!file.type.startsWith("image/")) return;
+
+          const reader = new FileReader();
+          reader.onload = (e) => {
+            // Lưu Base64
+            selectedImagesBase64.push(e.target.result);
+
+            // Hiện Thumbnail
+            const div = document.createElement("div");
+            div.className = "preview-item";
+            div.innerHTML = `<img src="${e.target.result}">`;
+            previewGrid.appendChild(div);
+          };
+          reader.readAsDataURL(file);
+        });
+      }
+
+      // 2. LOGIC SOCKET
+      function log(msg, type = "info") {
+        const div = document.createElement("div");
+        div.innerHTML = `> ${msg}`;
+        if (type === "success") div.style.color = "#00ff88";
+        if (type === "error") div.style.color = "#ff4444";
+        logsDiv.appendChild(div);
+        logsDiv.scrollTop = logsDiv.scrollHeight;
+      }
+
+      socket.on("UI_UPDATE_LOG", (data) => log(data.msg, data.type));
+      socket.on("S_LOG", (data) => {
+        statusDiv.className = "status connected";
+        statusDiv.innerText = "ONLINE: EXTENSION ĐÃ KẾT NỐI ✅";
+        log("Hệ thống đã sẵn sàng chiến đấu!");
+      });
+
+      // 3. GỬI LỆNH
+      function sendCommand() {
+        const prompt = document.getElementById("promptInput").value;
+
+        if (!prompt) {
+          alert("Chưa nhập Prompt!");
+          return;
+        }
+
+        const payload = {
+          prompt: prompt,
+          images: selectedImagesBase64,
+        };
+
+        socket.emit("UI_CMD_START", payload);
+
+        if (selectedImagesBase64.length > 0) {
+          log(
+            `Đang gửi lệnh với ${selectedImagesBase64.length} ảnh... (Vui lòng đợi)`,
+            "info"
+          );
+        } else {
+          log("Đang gửi lệnh Text...", "info");
+        }
+      }
+    </script>
+  </body>
+</html>
