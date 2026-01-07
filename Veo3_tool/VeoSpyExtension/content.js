@@ -16,11 +16,18 @@ if (window.__VEO_SPY_LOADED__) {
   (async function VEO_SPY_MAIN() {
     console.log("🕵️ VEO SPY V11: Persistent Connection Mode!");
 
-    const socket = io("http://localhost:5000");
+    const socket = io("https://furthermost-uncalcined-ember.ngrok-free.dev/", {
+      // <--- NHỚ DÁN LINK NGROK CỦA BẠN VÀO ĐÂY
+      transports: ["polling", "websocket"],
+      reconnection: true,
+      reconnectionAttempts: 10,
+      extraHeaders: {
+        "ngrok-skip-browser-warning": "true",
+      },
+    });
     let JOB_RECEIVED = false;
     let PROJECT_READY = false;
     let askInterval = null;
-    let EXTENSION_READY_SENT = false;
 
     socket.on("connect", () => {
       socket.emit("C_LOG_STATUS", { msg: "Điệp viên V11 kết nối!", step: 0 });
@@ -28,11 +35,9 @@ if (window.__VEO_SPY_LOADED__) {
       askForJob();
 
       // Emit extension ready once (server will handle single-send logic)
-      if (!EXTENSION_READY_SENT) {
-        socket.emit("C_EXTENSION_READY");
-        EXTENSION_READY_SENT = true;
-      }
-
+      console.log("📡 Gửi tín hiệu C_EXTENSION_READY...");
+      socket.emit("C_EXTENSION_READY");
+      console.log("📡 [CLIENT] Đã gửi lệnh đi (Sau dòng emit)");
       socket.on("S_NEW_JOB_AVAILABLE", () => {
         if (!JOB_RECEIVED) askForJob();
       });
@@ -44,51 +49,20 @@ if (window.__VEO_SPY_LOADED__) {
     }
 
     // ---------------- safe click (single log + click) ----------------
-    function safeClickAndReport(el, label = "UNKNOWN") {
+    // [SỬA] Cập nhật hàm này để gọi humanClick
+    async function safeClickAndReport(el, label = "UNKNOWN") {
       if (!el) return;
-      let info = {};
-      try {
-        const r = el.getBoundingClientRect();
-        info = {
-          label,
-          tag: el.tagName,
-          text: (el.innerText || "").slice(0, 120),
-          class: el.className,
-          aria: el.getAttribute ? el.getAttribute("aria-label") : null,
-          rect: {
-            w: Math.round(r.width),
-            h: Math.round(r.height),
-            top: Math.round(r.top),
-            left: Math.round(r.left),
-          },
-        };
-      } catch (e) {
-        info = { label, error: "cannot_inspect_element" };
-      }
 
-      // Send one debug log about the click candidate
+      // Log như cũ
+      let info = { label, tag: el.tagName };
       socket.emit("C_LOG_STATUS", {
-        msg: `🚨 SAFE_CLICK ${JSON.stringify(info)}`,
+        msg: `🚨 SAFE_CLICK (Human): ${label}`,
         step: 0,
         type: "debug",
       });
 
-      try {
-        el.scrollIntoView({ behavior: "smooth", block: "center" });
-      } catch (e) {}
-      try {
-        el.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
-      } catch (e) {}
-      // perform actual click (no recursion)
-      try {
-        el.click();
-      } catch (e) {
-        try {
-          el.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-        } catch (e2) {
-          // ignore
-        }
-      }
+      // GỌI HÀM HUMAN CLICK (Thay vì el.click() thẳng)
+      await humanClick(el);
     }
 
     // ---------------- robust getIngredientItems ----------------
@@ -318,6 +292,11 @@ if (window.__VEO_SPY_LOADED__) {
         });
         const createBtn = findButtonByText("Create");
         if (createBtn) {
+          socket.emit("C_LOG_STATUS", {
+            msg: "⏳ Chờ 4s cho giống người...",
+            step: 3,
+          });
+          await sleep(randomDelay(3000, 5000));
           if (createBtn.disabled) {
             socket.emit("C_LOG_STATUS", {
               msg: "⏳ Chờ nút Create sáng...",
@@ -327,9 +306,11 @@ if (window.__VEO_SPY_LOADED__) {
           }
           safeClickAndReport(createBtn, "CREATE_BUTTON");
           socket.emit("C_LOG_STATUS", {
-            msg: "🚀 ĐÃ BẤM CREATE! XONG.",
+            msg: "🚀 ĐÃ BẤM CREATE! Chuyển sang chế độ theo dõi...", // Sửa text log 1 chút
             step: 4,
           });
+
+          await waitForGenerationAndExtract();
         } else {
           socket.emit("C_LOG_STATUS", {
             msg: "❌ Không tìm thấy nút Create!",
@@ -339,9 +320,16 @@ if (window.__VEO_SPY_LOADED__) {
       } catch (e) {
         console.error(e);
         socket.emit("C_LOG_STATUS", {
-          msg: `❌ LỖI: ${e.message}`,
+          msg: `❌ CRASH: ${e.message}. Đang reload trang để reset...`, // Sửa text log
           type: "error",
         });
+        socket.emit("C_JOB_FAILED", { reason: e.message });
+
+        // [QUAN TRỌNG] Tự động F5 sau 5 giây để xóa lỗi/popup của Google
+        setTimeout(() => {
+          console.log("♻️ RELOADING PAGE...");
+          location.reload();
+        }, 5000);
       }
     }
 
@@ -390,15 +378,33 @@ if (window.__VEO_SPY_LOADED__) {
         }, timeoutMs);
       });
     }
-
+    function randomDelay(min, max) {
+      return Math.floor(Math.random() * (max - min + 1) + min);
+    }
     async function humanClick(element) {
       if (!element) return;
+
+      // 1. Cuộn tới (giả vờ nhìn)
       element.scrollIntoView({ behavior: "smooth", block: "center" });
+      await sleep(randomDelay(300, 700));
+
+      // 2. Di chuột vào
       element.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
-      await sleep(Math.random() * 300 + 150);
+      await sleep(randomDelay(100, 300));
+
+      // 3. Nhấn chuột xuống (Mousedown)
+      element.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+      await sleep(randomDelay(50, 150)); // Giữ chuột một chút
+
+      // 4. Nhả chuột ra (Mouseup)
+      element.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+
+      // 5. Click thực sự
       try {
         element.click();
-      } catch (e) {}
+      } catch (e) {
+        element.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      }
     }
 
     async function waitForImageLoadSuccess(expectedCount = 1, timeoutSec = 60) {
@@ -480,11 +486,27 @@ if (window.__VEO_SPY_LOADED__) {
     async function base64ToFileArray(b64) {
       const files = [];
       for (let i = 0; i < b64.length; i++) {
-        const res = await fetch(b64[i]);
-        const f = await res.blob();
-        files.push(
-          new File([f], `img_${Date.now()}_${i}.png`, { type: "image/png" })
-        );
+        try {
+          // Fetch blob để lấy dữ liệu gốc
+          const res = await fetch(b64[i]);
+          const blob = await res.blob();
+
+          // [QUAN TRỌNG] Lấy đúng loại file thật (VD: image/jpeg)
+          const realType = blob.type || "image/png";
+
+          // Đặt đuôi file khớp với loại file
+          let extension = "png";
+          if (realType.includes("jpeg") || realType.includes("jpg"))
+            extension = "jpg";
+          else if (realType.includes("webp")) extension = "webp";
+
+          const fileName = `upload_${Date.now()}_${i}.${extension}`;
+
+          // Tạo file với đúng type thật -> Google sẽ không chặn 403
+          files.push(new File([blob], fileName, { type: realType }));
+        } catch (e) {
+          console.error("Lỗi convert ảnh:", e);
+        }
       }
       return files;
     }
@@ -496,101 +518,152 @@ if (window.__VEO_SPY_LOADED__) {
     // ------------------ openIngredientUploadUI (strict file-input based) ------------------
     async function openIngredientUploadUI() {
       socket.emit("C_LOG_STATUS", {
-        msg: "🧩 Đang mở UI upload (strict file-input based)...",
+        msg: "🎯 Đang tìm nút (+) trong khu vực nhập liệu...",
         step: 1,
       });
 
-      // Build candidate list: prefer explicit upload-like buttons (icons/text), but strict
+      // 1. XÁC ĐỊNH PHẠM VI TÌM KIẾM (ZONE)
+      // Mặc định tìm cả trang (Fallback)
+      let searchScope = document.body;
+
+      // Tìm ô nhập Prompt
+      const promptBox = document.getElementById("PINHOLE_TEXT_AREA_ELEMENT_ID");
+
+      if (promptBox) {
+        // Nếu thấy ô nhập, ta leo lên 5-6 cấp cha để bao quát được cả thanh công cụ
+        // Cách này giúp ta chỉ tìm nút xung quanh ô nhập, tránh xa phần History bên trên
+        let parent = promptBox;
+        for (let i = 0; i < 6; i++) {
+          if (parent.parentElement) parent = parent.parentElement;
+        }
+        if (parent) {
+          searchScope = parent; // Gán phạm vi tìm kiếm mới
+          // console.log("Đã khoanh vùng tìm kiếm:", searchScope);
+        }
+      }
+
+      // 2. LỌC CÁC NÚT TRONG PHẠM VI ĐÓ
       const elements = Array.from(
-        document.querySelectorAll("button, div[role='button'], a")
+        searchScope.querySelectorAll("button, div[role='button']")
       );
+
       const candidates = elements.filter((el) => {
         try {
-          const r = el.getBoundingClientRect();
-          if (r.width < 36 || r.height < 24) return false;
-          const txt = (el.innerText || "").toLowerCase();
-          const icon = el.querySelector("i, span.google-symbols");
+          if (el.disabled || el.style.display === "none") return false;
+
+          const txt = (el.innerText || "").toLowerCase().trim();
+          const aria = (el.getAttribute("aria-label") || "").toLowerCase();
+          const icon = el.querySelector(
+            "i, span.google-symbols, span.material-icons"
+          );
           const iconText = icon
             ? (icon.textContent || "").trim().toLowerCase()
             : "";
 
+          // [QUAN TRỌNG] LOẠI BỎ THUMBNAIL VIDEO (VÙNG MÀU XANH)
+          // Thumbnail video thường chứa thẻ <img>. Nút Upload chuẩn thường dùng SVG hoặc Font Icon.
+          // Nếu nút có <img> mà không có chữ "upload" -> Bỏ qua ngay.
           if (
-            txt.includes("scene") ||
-            txt.includes("add to scene") ||
-            txt.includes("ingredients to video")
-          )
+            el.querySelector("img") &&
+            !txt.includes("upload") &&
+            !aria.includes("upload")
+          ) {
             return false;
-          if (txt.includes("close") || /back|return|exit|cancel/.test(txt))
-            return false;
-          if (iconText === "close" || iconText === "transition_push")
-            return false;
-          if (el.querySelector("img, video, canvas, picture, svg"))
-            return false;
+          }
 
-          return (
-            iconText === "add" ||
-            iconText === "add_photo_alternate" ||
+          // --- LOGIC NHẬN DIỆN NÚT (Giữ nguyên logic cũ) ---
+
+          // 1. Nút Upload rõ ràng (Text/Aria)
+          if (
             txt.includes("upload") ||
-            txt.includes("add image") ||
-            txt.includes("ingredient")
-          );
+            txt.includes("tải lên") ||
+            txt.includes("thêm ảnh")
+          )
+            return true;
+          if (aria.includes("upload") || aria.includes("add image"))
+            return true;
+
+          // 2. Nút dấu cộng (+) bằng Icon Font
+          if (
+            iconText === "add" ||
+            iconText === "add_circle" ||
+            iconText === "add_2"
+          )
+            return true;
+
+          // 3. Nút dấu cộng (+) bằng Text
+          if (txt === "+") return true;
+
+          // 4. Nút dấu cộng (+) bằng SVG (Google thường dùng cái này cho nút tròn)
+          if (el.querySelector("svg")) {
+            // Nút dấu + thường không có text, hoặc text rất ngắn
+            if (txt === "" || txt.length < 3) return true;
+          }
+
+          return false;
         } catch (e) {
           return false;
         }
       });
 
-      // Try candidates sequentially; accept only when input[type=file] appears
+      // 3. THỬ BẤM (Logic 2 bước Click: Bấm Nút -> (Nếu ra Menu) Bấm Upload)
       for (const btn of candidates) {
         try {
-          safeClickAndReport(btn, "UPLOAD_TRIAL");
-          await sleep(600);
-          const input = await getVisibleFileInput(800);
-          if (input) {
+          // Bước 1: Bấm nút tiềm năng
+          try {
+            await humanClick(btn);
+          } catch (e) {
+            btn.click();
+          }
+
+          await sleep(1000); // Chờ phản hồi
+
+          // Case A: Input file hiện ra luôn (Nút Upload trực tiếp)
+          if (document.querySelector("input[type='file']")) {
             socket.emit("C_LOG_STATUS", {
-              msg: "🟢 Đã mở đúng UI upload (file input detected).",
+              msg: "🟢 Đã mở input file (Trực tiếp).",
               step: 1,
             });
             return true;
-          } else {
-            // try a likely "close/back" to undo
-            const back = Array.from(
-              document.querySelectorAll("button, a")
-            ).find((b) =>
-              /back|return|close|exit|cancel/i.test(
-                (b.innerText || "").toLowerCase()
-              )
-            );
-            if (back) {
-              try {
-                back.click();
-                await sleep(300);
-              } catch (e) {}
+          }
+
+          // Case B: Menu Popup hiện ra (Nút +) -> Tìm nút Upload trong Menu
+          // Lưu ý: Popup menu thường được render ở cuối Body (ngoài searchScope), nên phải tìm global
+          const popupItems = Array.from(
+            document.querySelectorAll("span, div, button, p")
+          );
+          const uploadSubBtn = popupItems.find((el) => {
+            if (el.offsetWidth === 0 && el.offsetHeight === 0) return false;
+            const t = (el.innerText || "").toLowerCase().trim();
+            return t === "upload" || t === "tải lên";
+          });
+
+          if (uploadSubBtn) {
+            socket.emit("C_LOG_STATUS", {
+              msg: "👆 Thấy Menu -> Bấm nút Upload...",
+              step: 1,
+            });
+            try {
+              await humanClick(uploadSubBtn);
+            } catch (e) {
+              uploadSubBtn.click();
+            }
+
+            await sleep(1000);
+
+            if (document.querySelector("input[type='file']")) {
+              socket.emit("C_LOG_STATUS", {
+                msg: "🟢 Đã mở input file (Qua Menu).",
+                step: 1,
+              });
+              return true;
             }
           }
         } catch (e) {}
       }
 
-      // Fallback: known class
-      try {
-        const fallback = document.querySelector(
-          "div.sc-20145656-6.dDIggU button.sc-d02e9a37-2.kRllOP"
-        );
-        if (fallback) {
-          safeClickAndReport(fallback, "UPLOAD_FALLBACK");
-          await sleep(600);
-          const input = await getVisibleFileInput(800);
-          if (input) {
-            socket.emit("C_LOG_STATUS", {
-              msg: "🟢 Đã mở đúng UI upload (fallback class).",
-              step: 1,
-            });
-            return true;
-          }
-        }
-      } catch (e) {}
-
       socket.emit("C_LOG_STATUS", {
-        msg: "❌ Không tìm thấy nút upload sinh ra input file.",
+        msg: "❌ Không tìm thấy nút Upload đúng khu vực.",
         step: 0,
         type: "error",
       });
@@ -813,7 +886,158 @@ if (window.__VEO_SPY_LOADED__) {
       }
       throw new Error("Project mới không load kịp");
     }
+    // =========================================================
+    //  PHẦN CODE MỚI THÊM VÀO (V13) - LOGIC THEO DÕI & TẢI
+    // =========================================================
 
+    async function waitForGenerationAndExtract() {
+      socket.emit("C_LOG_STATUS", {
+        msg: "👀 Đang quét tìm ProgressBar HOẶC Lỗi...",
+        step: 5,
+      });
+
+      let progressBarFound = false;
+
+      // 1. Vòng lặp khởi động (30s): Chờ ProgressBar hiện HOẶC Lỗi hiện
+      for (let i = 0; i < 30; i++) {
+        // A. Kiểm tra xem có lỗi "Failed Generation" không?
+        if (hasGenerationFailed()) {
+          socket.emit("C_LOG_STATUS", {
+            msg: "❌ PHÁT HIỆN LỖI: Failed Generation!",
+            step: 5,
+            type: "error",
+          });
+          socket.emit("C_JOB_FAILED", { reason: "immediate_failure" });
+          return; // <--- DỪNG NGAY
+        }
+
+        // B. Kiểm tra ProgressBar (%)
+        const allDivs = Array.from(document.querySelectorAll("div"));
+        const bar = allDivs.find(
+          (el) =>
+            el.innerText.includes("%") &&
+            el.innerText.length < 6 &&
+            el.offsetHeight > 0
+        );
+
+        if (bar) {
+          progressBarFound = true;
+          socket.emit("C_LOG_STATUS", {
+            msg: `🔹 Đã thấy tiến độ: ${bar.innerText}. Đang chờ render...`,
+            step: 5,
+          });
+          break;
+        }
+        await sleep(1000);
+      }
+
+      if (!progressBarFound) {
+        socket.emit("C_LOG_STATUS", {
+          msg: "⚠️ Không bắt được ProgressBar, nhưng vẫn sẽ chờ thêm.",
+          step: 5,
+          type: "warning",
+        });
+      }
+
+      // 2. Vòng lặp chờ Render (Khi đã thấy ProgressBar hoặc chờ mù)
+      let maxWait = 300; // 5 phút
+      while (maxWait > 0 && progressBarFound) {
+        // C. Đang chạy mà bị lỗi (Failed xuất hiện giữa chừng)
+        if (hasGenerationFailed()) {
+          socket.emit("C_LOG_STATUS", {
+            msg: "❌ Đang render thì bị lỗi: Failed Generation!",
+            step: 5,
+            type: "error",
+          });
+          socket.emit("C_JOB_FAILED", { reason: "midway_failure" });
+          return; // <--- DỪNG NGAY
+        }
+
+        const allDivs = Array.from(document.querySelectorAll("div"));
+        const stillRunning = allDivs.some(
+          (el) =>
+            el.innerText.includes("%") &&
+            el.innerText.length < 6 &&
+            el.offsetHeight > 0
+        );
+
+        if (!stillRunning) {
+          socket.emit("C_LOG_STATUS", {
+            msg: "✅ ProgressBar đã biến mất (Render xong).",
+            step: 6,
+          });
+          break;
+        }
+
+        if (maxWait % 5 === 0)
+          socket.emit("C_LOG_STATUS", {
+            msg: "⏳ Vẫn đang render...",
+            step: 5,
+          });
+        await sleep(1000);
+        maxWait--;
+      }
+
+      // 3. Nghỉ 5 giây (Hard sleep) để video load
+      socket.emit("C_LOG_STATUS", {
+        msg: "💤 Nghỉ 5 giây để link video ổn định...",
+        step: 6,
+      });
+      await sleep(5000);
+
+      // Kiểm tra lại lần cuối lỗi phút chót
+      if (hasGenerationFailed()) {
+        socket.emit("C_LOG_STATUS", {
+          msg: "❌ Lỗi xuất hiện phút chót!",
+          type: "error",
+        });
+        socket.emit("C_JOB_FAILED", { reason: "final_check_failure" });
+        return;
+      }
+
+      // 4. Lấy Link Video (Chỉ lấy link storage, bỏ qua blob)
+      const videoUrl = findValidVideoUrl();
+      if (videoUrl) {
+        socket.emit("C_LOG_STATUS", {
+          msg: "🔗 BẮT ĐƯỢC LINK! Gửi về Server tải...",
+          step: 7,
+        });
+        socket.emit("C_JOB_COMPLETE", { url: videoUrl });
+      } else {
+        socket.emit("C_LOG_STATUS", {
+          msg: "❌ Render xong nhưng không tìm thấy Link Video hợp lệ.",
+          step: 7,
+          type: "error",
+        });
+      }
+    }
+
+    function findValidVideoUrl() {
+      const videos = Array.from(document.querySelectorAll("video"));
+      for (const vid of videos) {
+        const src = vid.src;
+        // Kiểm tra link HTTPS thực sự
+        if (
+          src &&
+          (src.includes("storage.googleapis.com") ||
+            src.includes("googlevideo.com")) &&
+          !src.startsWith("blob:")
+        ) {
+          return src;
+        }
+      }
+      return null;
+    }
+
+    function hasGenerationFailed() {
+      const divs = document.querySelectorAll("div");
+      for (const d of divs) {
+        if (d.innerText && d.innerText.trim() === "Failed Generation") {
+          if (d.offsetWidth > 0 || d.offsetHeight > 0) return true;
+        }
+      }
+      return false;
+    }
     // end main IIFE
   })();
 }
